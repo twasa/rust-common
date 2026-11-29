@@ -1,0 +1,59 @@
+name: Reusable Rust CI
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        description: "Operating system runner"
+        type: string
+        default: "windows-latest"
+      working-directory:
+        description: "Working directory for cargo commands"
+        type: string
+        default: "."
+      run-clippy:
+        description: "Whether to run cargo clippy"
+        type: boolean
+        default: true
+      run-tests:
+        description: "Whether to run cargo test"
+        type: boolean
+        default: true
+      rust-toolchain:
+        description: "Rust toolchain version"
+        type: string
+        default: "stable"
+
+jobs:
+  ci-check:
+    runs-on: ${{ inputs.os }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ inputs.rust-toolchain }}
+          components: clippy, rustfmt
+
+      - name: Cargo Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ inputs.working-directory }}
+
+      - name: Check code formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Cargo Clippy
+        if: inputs.run-clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run Cargo Tests
+        if: inputs.run-tests
+        run: cargo test --all

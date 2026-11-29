@@ -1,0 +1,7 @@
+target/
+*.pfx
+*.cer
+*.key
+credentials.json
+.DS_Store
+Thumbs.db

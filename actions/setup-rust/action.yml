@@ -1,0 +1,40 @@
+name: "Setup Rust Toolchain & Cache"
+description: "Setup Rust stable toolchain with Cargo caching (dtolnay/rust-toolchain + Swatinem/rust-cache)"
+
+inputs:
+  toolchain:
+    description: "Rust toolchain version (e.g. stable, 1.80.0)"
+    required: false
+    default: "stable"
+  targets:
+    description: "Target triple to install (e.g. x86_64-pc-windows-msvc)"
+    required: false
+    default: ""
+  components:
+    description: "Rustup components to install (e.g. clippy, rustfmt)"
+    required: false
+    default: "clippy, rustfmt"
+  cache-key:
+    description: "Additional cache key prefix"
+    required: false
+    default: "cargo"
+  workspaces:
+    description: "Cargo workspace path for Swatinem/rust-cache"
+    required: false
+    default: ""
+
+runs:
+  using: "composite"
+  steps:
+    - name: Setup Rust toolchain
+      uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: ${{ inputs.toolchain }}
+        targets: ${{ inputs.targets }}
+        components: ${{ inputs.components }}
+
+    - name: Rust Cargo Cache
+      uses: Swatinem/rust-cache@v2
+      with:
+        key: ${{ inputs.cache-key }}
+        workspaces: ${{ inputs.workspaces }}

@@ -1,0 +1,32 @@
+name: "Provision Windows Code Signing Certificate"
+description: "Provision PFX certificate from GitHub Actions secrets into $HOME/.code-signing"
+
+inputs:
+  certificate-base64:
+    description: "Base64-encoded PFX certificate string"
+    required: true
+  certificate-password:
+    description: "Password for the PFX certificate"
+    required: true
+
+runs:
+  using: "composite"
+  steps:
+    - name: Restore Code Signing PFX
+      shell: pwsh
+      run: |
+        $certBase64 = "${{ inputs.certificate-base64 }}"
+        $certPass = "${{ inputs.certificate-password }}"
+        if ([string]::IsNullOrWhiteSpace($certBase64)) {
+            Write-Host "[WARN] Certificate base64 is empty, skipping code signing provisioning." -ForegroundColor Yellow
+            exit 0
+        }
+
+        $certDir = Join-Path $HOME ".code-signing"
+        if (-not (Test-Path $certDir)) {
+            New-Item -ItemType Directory -Force -Path $certDir | Out-Null
+        }
+        $pfxPath = Join-Path $certDir "code-signing.pfx"
+        [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($certBase64))
+        @{ Password = $certPass } | ConvertTo-Json | Out-File (Join-Path $certDir "credentials.json") -Encoding utf8
+        Write-Host "[OK] Code signing certificate successfully provisioned in CI environment." -ForegroundColor Green
