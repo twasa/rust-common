@@ -146,7 +146,8 @@ function Invoke-BinarySigning {
     }
 
     $signParams = @{
-        File = $TargetFile
+        Action = "Sign"
+        Path   = $TargetFile
     }
     if (-not [string]::IsNullOrWhiteSpace($Description)) {
         $signParams["Description"] = $Description
@@ -154,9 +155,14 @@ function Invoke-BinarySigning {
 
     Write-LogInfo "對產出物執行代碼簽名: $(Split-Path -Leaf $TargetFile)..."
     try {
-        & $resolvedSignScript -Sign @signParams
+        & $resolvedSignScript @signParams
         if ($LASTEXITCODE -eq 0) {
-            Write-LogOk "代碼簽署成功: $(Split-Path -Leaf $TargetFile)"
+            $sig = Get-AuthenticodeSignature -FilePath $TargetFile -ErrorAction SilentlyContinue
+            if ($sig -and $sig.Status -eq "Valid") {
+                Write-LogOk "代碼簽署成功且已通過本機 Authenticode 驗證: $(Split-Path -Leaf $TargetFile)"
+            } else {
+                Write-LogWarn "檔案已簽章，Authenticode 狀態: $($sig.Status)"
+            }
             return $true
         } else {
             Write-LogWarn "代碼簽署返回非零退出碼 ($LASTEXITCODE)，請確認憑證配置。"

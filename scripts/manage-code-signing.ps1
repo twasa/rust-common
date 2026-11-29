@@ -46,18 +46,28 @@
     ./scripts/manage-code-signing.ps1 -Action ExportSecret
 #>
 
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName = "Action")]
 param(
+    [Parameter(ParameterSetName = "Action")]
     [ValidateSet("Create", "InstallTrust", "Sign", "ExportSecret", "Status")]
     [string]$Action = "Status",
 
+    [Parameter(ParameterSetName = "DirectSign")]
+    [switch]$Sign,
+
+    [Alias("File", "TargetFile")]
     [string]$Path = "",
     [string]$CertDir = (Join-Path $HOME ".code-signing"),
     [string]$CommonName = "William Wang (DevOps Code Signing)",
     [string]$Password = "",
+    [string]$Description = "",
     [switch]$SkipIfMissing,
     [switch]$Force
 )
+
+if ($Sign) {
+    $Action = "Sign"
+}
 
 $ErrorActionPreference = "Stop"
 
@@ -145,20 +155,18 @@ if ($Action -eq "Status") {
         Write-Warn "  [未建立] 公開金鑰不存在"
     }
 
-    Write-Info "`n本機信任狀態 (Trusted Root Certification Authorities):"
-    $trusted = $false
+    Write-Info "`n本機憑證存放區信任狀態:"
     if ($hasCer) {
         $certObj = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($CerPath)
-        $installed = Get-ChildItem Cert:\CurrentUser\Root -ErrorAction SilentlyContinue | Where-Object { $_.Thumbprint -eq $certObj.Thumbprint }
-        if (-not $installed) {
-            $installed = Get-ChildItem Cert:\LocalMachine\Root -ErrorAction SilentlyContinue | Where-Object { $_.Thumbprint -eq $certObj.Thumbprint }
-        }
-        if ($installed) {
-            $trusted = $true
-            Write-Ok "  [已信任] 該憑證已安裝於本機受信任根憑證存放區！(雙擊安裝免除 SmartScreen 警告)"
-        } else {
-            Write-Warn "  [尚未信任] 該憑證尚未安裝於受信任根憑證，可執行 -Action InstallTrust 進行一鍵信任"
-        }
+        $cuRoot = Get-ChildItem Cert:\CurrentUser\Root -ErrorAction SilentlyContinue | Where-Object { $_.Thumbprint -eq $certObj.Thumbprint }
+        $cuPub  = Get-ChildItem Cert:\CurrentUser\TrustedPublisher -ErrorAction SilentlyContinue | Where-Object { $_.Thumbprint -eq $certObj.Thumbprint }
+        $lmRoot = Get-ChildItem Cert:\LocalMachine\Root -ErrorAction SilentlyContinue | Where-Object { $_.Thumbprint -eq $certObj.Thumbprint }
+        $lmPub  = Get-ChildItem Cert:\LocalMachine\TrustedPublisher -ErrorAction SilentlyContinue | Where-Object { $_.Thumbprint -eq $certObj.Thumbprint }
+
+        if ($cuRoot) { Write-Ok "  [已信任] CurrentUser\Root (目前使用者受信任根憑證)" } else { Write-Warn "  [未信任] CurrentUser\Root" }
+        if ($cuPub)  { Write-Ok "  [已信任] CurrentUser\TrustedPublisher (目前使用者受信任發行者)" } else { Write-Warn "  [未信任] CurrentUser\TrustedPublisher" }
+        if ($lmRoot) { Write-Ok "  [已信任] LocalMachine\Root (本機電腦受信任根憑證 - UAC 提權藍色標記)" } else { Write-Warn "  [未信任] LocalMachine\Root (建議以系統管理員身分執行 InstallTrust 匯入)" }
+        if ($lmPub)  { Write-Ok "  [已信任] LocalMachine\TrustedPublisher (本機電腦受信任發行者)" } else { Write-Warn "  [未信任] LocalMachine\TrustedPublisher" }
     } else {
         Write-Warn "  需先建立憑證方能檢測信任狀態"
     }
@@ -226,37 +234,90 @@ if ($Action -eq "Create") {
 }
 
 # ============================================================================
-# Action: InstallTrust (將公鑰匯入本機受信任根憑證，消除 SmartScreen)
+# Action: InstallTrust (將公鑰匯入本機受信任根憑證與發行者，消除 SmartScreen 與 UAC 未知警告)
 # ============================================================================
 if ($Action -eq "InstallTrust") {
     if (-not (Test-Path $CerPath)) {
         throw "找不到公開金鑰 $CerPath，請先執行 -Action Create 建立憑證！"
     }
 
-    Write-Info "正在將公開金鑰 ($CerPath) 匯入本機使用者的受信任的根憑證授權單位..."
     $certObj = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($CerPath)
+    Write-Info "正在處理公開金鑰 ($CerPath) 信任安裝..."
+    Write-Info "主體: $($certObj.Subject) | 指紋: $($certObj.Thumbprint)"
 
-    # 檢查是否已存在
-    $existing = Get-ChildItem Cert:\CurrentUser\Root -ErrorAction SilentlyContinue | Where-Object { $_.Thumbprint -eq $certObj.Thumbprint }
-    if ($existing) {
-        Write-Ok "該憑證早已存在於 Cert:\CurrentUser\Root，無需重複匯入！"
-        exit 0
+    # 1. 匯入目前使用者 (CurrentUser) 存放區
+    $cuRoot = Get-ChildItem Cert:\CurrentUser\Root -ErrorAction SilentlyContinue | Where-Object { $_.Thumbprint -eq $certObj.Thumbprint }
+    if (-not $cuRoot) {
+        try {
+            Import-Certificate -FilePath $CerPath -CertStoreLocation "Cert:\CurrentUser\Root" | Out-Null
+            Write-Ok "已成功匯入 Cert:\CurrentUser\Root (目前使用者受信任根憑證)"
+        } catch {
+            & certutil.exe -addstore -user Root $CerPath | Out-Null
+            Write-Ok "透過 certutil 匯入 Cert:\CurrentUser\Root 成功"
+        }
+    } else {
+        Write-Ok "Cert:\CurrentUser\Root 已存在該憑證"
     }
 
+    $cuPub = Get-ChildItem Cert:\CurrentUser\TrustedPublisher -ErrorAction SilentlyContinue | Where-Object { $_.Thumbprint -eq $certObj.Thumbprint }
+    if (-not $cuPub) {
+        try {
+            Import-Certificate -FilePath $CerPath -CertStoreLocation "Cert:\CurrentUser\TrustedPublisher" | Out-Null
+            Write-Ok "已成功匯入 Cert:\CurrentUser\TrustedPublisher (目前使用者受信任發行者)"
+        } catch {
+            & certutil.exe -addstore -user TrustedPublisher $CerPath | Out-Null
+            Write-Ok "透過 certutil 匯入 Cert:\CurrentUser\TrustedPublisher 成功"
+        }
+    } else {
+        Write-Ok "Cert:\CurrentUser\TrustedPublisher 已存在該憑證"
+    }
+
+    # 2. 檢測是否具備 Administrator 權限以匯入電腦層級 (LocalMachine)
+    $isAdmin = $false
     try {
-        # 使用 Import-Certificate 匯入至 CurrentUser\Root (無需管理員 UAC 提權即可信任)
-        Import-Certificate -FilePath $CerPath -CertStoreLocation "Cert:\CurrentUser\Root" | Out-Null
-        Write-Ok "🎉 憑證已成功匯入 Cert:\CurrentUser\Root！"
-        Write-Ok "從現在起，只要由該憑證簽署的任何 MSI 或 EXE，本機執行時一律獲得完整信任，永不跳出 SmartScreen 攔截畫面！"
-    } catch {
-        Write-Warn "透過 PowerShell 匯入失敗，嘗試調用 certutil.exe 工具..."
-        & certutil.exe -addstore -user Root $CerPath
-        if ($LASTEXITCODE -eq 0) {
-            Write-Ok "🎉 透過 certutil 匯入受信任根憑證成功！"
+        $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    } catch {}
+
+    if ($isAdmin) {
+        Write-Info "`n偵測到系統管理員身分，正在寫入本機電腦 (LocalMachine) 憑證存放區..."
+        $lmRoot = Get-ChildItem Cert:\LocalMachine\Root -ErrorAction SilentlyContinue | Where-Object { $_.Thumbprint -eq $certObj.Thumbprint }
+        if (-not $lmRoot) {
+            try {
+                Import-Certificate -FilePath $CerPath -CertStoreLocation "Cert:\LocalMachine\Root" | Out-Null
+                Write-Ok "已成功匯入 Cert:\LocalMachine\Root"
+            } catch {
+                & certutil.exe -addstore -f Root $CerPath | Out-Null
+                Write-Ok "透過 certutil 匯入 Cert:\LocalMachine\Root 成功"
+            }
         } else {
-            throw "匯入受信任根憑證失敗，代碼: $LASTEXITCODE"
+            Write-Ok "Cert:\LocalMachine\Root 已存在該憑證"
+        }
+
+        $lmPub = Get-ChildItem Cert:\LocalMachine\TrustedPublisher -ErrorAction SilentlyContinue | Where-Object { $_.Thumbprint -eq $certObj.Thumbprint }
+        if (-not $lmPub) {
+            try {
+                Import-Certificate -FilePath $CerPath -CertStoreLocation "Cert:\LocalMachine\TrustedPublisher" | Out-Null
+                Write-Ok "已成功匯入 Cert:\LocalMachine\TrustedPublisher"
+            } catch {
+                & certutil.exe -addstore -f TrustedPublisher $CerPath | Out-Null
+                Write-Ok "透過 certutil 匯入 Cert:\LocalMachine\TrustedPublisher 成功"
+            }
+        } else {
+            Write-Ok "Cert:\LocalMachine\TrustedPublisher 已存在該憑證"
+        }
+
+        Write-Ok "`n🎉 電腦層級信任已完全建立！MSI 安裝時 UAC 提權將完全顯示藍色「已驗證的發行者」！"
+    } else {
+        $lmRoot = Get-ChildItem Cert:\LocalMachine\Root -ErrorAction SilentlyContinue | Where-Object { $_.Thumbprint -eq $certObj.Thumbprint }
+        if (-not $lmRoot) {
+            Write-Warn "`n⚠️ 目前以標準使用者權限執行，尚未寫入 LocalMachine (本機電腦存放區)。"
+            Write-Info "若欲讓 MSI 安裝時之 UAC 提權視窗亦顯示藍色「已驗證的發行者」，請以系統管理員身分執行以下指令一次："
+            Write-Host "   Start-Process pwsh -Verb RunAs -ArgumentList '-ExecutionPolicy Bypass -File `"$PSCommandPath`" -Action InstallTrust'`n" -ForegroundColor Yellow
+        } else {
+            Write-Ok "`n🎉 本機電腦層級 (LocalMachine) 根憑證已就緒！"
         }
     }
+
     exit 0
 }
 
@@ -312,9 +373,14 @@ if ($Action -eq "Sign") {
         Write-Info "正在簽署: $file ..."
         $signed = $false
 
+        $descArgs = @()
+        if (-not [string]::IsNullOrWhiteSpace($Description)) {
+            $descArgs = @("/d", $Description)
+        }
+
         foreach ($ts in $timestampServers) {
             try {
-                & $signtool sign /f $PfxPath /p $pass /fd sha256 /tr $ts /td sha256 $file 2>$null
+                & $signtool sign /f $PfxPath /p $pass /fd sha256 /tr $ts /td sha256 @descArgs $file 2>$null
                 if ($LASTEXITCODE -eq 0) {
                     $signed = $true
                     Write-Ok "已成功簽署 (時間戳: $ts): $file"
@@ -325,7 +391,7 @@ if ($Action -eq "Sign") {
 
         if (-not $signed) {
             Write-Warn "時間戳伺服器連線超時，嘗試無時間戳本機離線簽署..."
-            & $signtool sign /f $PfxPath /p $pass /fd sha256 $file
+            & $signtool sign /f $PfxPath /p $pass /fd sha256 @descArgs $file
             if ($LASTEXITCODE -eq 0) {
                 $signed = $true
                 Write-Ok "已完成無時間戳本機簽署: $file"

@@ -90,6 +90,31 @@ jobs:
       working-directory: "."
 ```
 
+### 4. Windows 代碼簽署與信任配置 (Code Signing & Trust Management)
+
+專案提供完整的 Authenticode 數位代碼簽名工具鏈：
+
+```powershell
+# 1. 檢測工具鏈 (signtool.exe) 與本機憑證存放區信任狀態
+./common/scripts/manage-code-signing.ps1 -Action Status
+
+# 2. 建立自簽代碼簽章憑證 (.pfx 與 .cer，有效期限 5 年)
+./common/scripts/manage-code-signing.ps1 -Action Create
+
+# 3. 將公鑰匯入本機信任存放區 (消除 SmartScreen 與 UAC 未知發行者)
+# 一般使用者執行：匯入 CurrentUser\Root 與 CurrentUser\TrustedPublisher
+./common/scripts/manage-code-signing.ps1 -Action InstallTrust
+
+# 4. (選用) 提權至 LocalMachine 信任 (讓 MSI 安裝之 UAC 提權對話框完全顯示藍色已驗證發行者)
+Start-Process pwsh -Verb RunAs -ArgumentList "-ExecutionPolicy Bypass -File ./common/scripts/manage-code-signing.ps1 -Action InstallTrust"
+
+# 5. 簽署 MSI 安裝檔或 EXE 二進位檔
+./common/scripts/manage-code-signing.ps1 -Action Sign -Path ./release-artifacts/MyApp-x64.msi
+
+# 6. 匯出適用於 GitHub Secrets 之 Base64 金鑰 (用於 CI/CD 自動簽名)
+./common/scripts/manage-code-signing.ps1 -Action ExportSecret
+```
+
 ---
 
 ## 授權與維護

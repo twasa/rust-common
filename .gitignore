@@ -3,5 +3,7 @@ target/
 *.cer
 *.key
 credentials.json
+.worktrees/
 .DS_Store
 Thumbs.db
+
