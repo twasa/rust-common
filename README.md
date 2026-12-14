@@ -23,7 +23,7 @@ rust-common/
 │   ├── common/
 │   │   └── BuildCore.psm1                # 核心模組 (版號讀取、路徑處理、雜湊計算、日誌輸出)
 │   ├── manage-code-signing.ps1           # 集中維護的代碼簽署核心管理腳本
-│   ├── setup-dev-env-base.ps1            # 基礎工具鏈環境檢查 (Rust + MSVC)
+│   ├── setup-dev-env-base.ps1            # 基礎工具鏈環境檢查與元件安裝 (Rust / rustfmt + MSVC)
 │   └── calculate-checksums.ps1           # SHA256SUMS.txt 自動生成工具
 ├── crates/                               # (可選) 共通 Rust 程式模組
 └── README.md                             # 本說明文件

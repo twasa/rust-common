@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     檢查本機開發環境所需之基礎工具鏈：
-    - Rust 穩定版工具鏈 (rustup, rustc, cargo)
+    - Rust 穩定版工具鏈 (rustup, rustc, cargo, rustfmt)
     - C++ 建置工具鏈 (Windows MSVC link.exe 或 Linux/macOS gcc/clang)
     - Git 版本控制
 
@@ -55,14 +55,55 @@ try {
 }
 
 # 2. 檢查 Rust 工具鏈 (rustc & cargo)
+$hasRust = $false
 try {
     $rustcVer = rustc --version
     $cargoVer = cargo --version
     Write-LogOk "Rust 編譯器已就緒: $rustcVer"
     Write-LogOk "Cargo 管理器已就緒: $cargoVer"
+    $hasRust = $true
 } catch {
     Write-LogWarn "未偵測到 rustc 或 cargo。請先安裝 rustup: https://rustup.rs/"
     $allOk = $false
+}
+
+# 2.5 檢查或安裝 rustfmt 元件
+if ($hasRust) {
+    $rustfmtVer = $null
+    try {
+        $rustfmtOut = & rustfmt --version 2>$null
+        if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($rustfmtOut)) {
+            $rustfmtVer = ($rustfmtOut | Select-Object -First 1).ToString().Trim()
+        }
+    } catch {}
+
+    if ($rustfmtVer) {
+        Write-LogOk "Rustfmt 格式化工具已就緒: $rustfmtVer"
+    } elseif ($CheckOnly) {
+        Write-LogWarn "未偵測到 rustfmt 元件。請執行 'rustup component add rustfmt' 安裝。"
+        $allOk = $false
+    } else {
+        $rustupCmd = Get-Command rustup -ErrorAction SilentlyContinue
+        if ($rustupCmd) {
+            Write-LogInfo "未偵測到 rustfmt 元件，正在透過 rustup 自動安裝..."
+            & rustup component add rustfmt
+            if ($LASTEXITCODE -eq 0) {
+                $rustfmtOut = & rustfmt --version 2>$null
+                if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($rustfmtOut)) {
+                    $rustfmtVer = ($rustfmtOut | Select-Object -First 1).ToString().Trim()
+                    Write-LogOk "Rustfmt 安裝完成: $rustfmtVer"
+                } else {
+                    Write-LogOk "Rustfmt 元件安裝完成。"
+                }
+            } else {
+                Write-LogErr "透過 rustup 安裝 rustfmt 失敗 (exit code: $LASTEXITCODE)。"
+                $allOk = $false
+            }
+        } else {
+            Write-LogErr "未偵測到 rustfmt，且找不到 rustup 指令，無法自動安裝。"
+            $allOk = $false
+        }
+    }
 }
 
 # 3. 檢查 C++ 建置工具 (Windows: MSVC link.exe)
